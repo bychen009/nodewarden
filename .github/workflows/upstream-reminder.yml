@@ -1,0 +1,70 @@
+name: 上游 main 更新提醒
+
+# 只做提醒，不部署：检测上游 main 是否有本地未包含的新提交。
+# 若有 → 开/更新一个同步 PR（GitHub 会通知 watcher）；由主人 review 后手工 wrangler deploy。
+# 不需要任何自定义 secret，使用内置的 GITHUB_TOKEN。
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 比对上游 main 与本地 main
+        id: check
+        run: |
+          set -euo pipefail
+          UPSTREAM="${{ github.event.repository.parent.full_name }}"
+          [ -n "$UPSTREAM" ] || { echo "::error::不是 fork，找不到 parent"; exit 1; }
+          git fetch --no-tags https://github.com/"$UPSTREAM".git main
+          UP=$(git rev-parse FETCH_HEAD)
+          LOCAL=$(git rev-parse HEAD)
+          echo "本地 main : $LOCAL"
+          echo "上游 main : $UP"
+          if git merge-base --is-ancestor "$UP" "$LOCAL"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "本地已包含上游全部提交，无需提醒"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=$UP" >> "$GITHUB_OUTPUT"
+            echo "上游有 $(git rev-list --count "$LOCAL..$UP") 个本地未包含的提交"
+          fi
+
+      - name: 开/更新同步 PR（提醒）
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UP: ${{ steps.check.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          BRANCH=chore/upstream-main-sync
+          git checkout -B "$BRANCH" main
+          if ! git merge --no-edit FETCH_HEAD; then
+            git merge --abort
+            echo "::error::上游与本地有冲突，请手工同步；本工作流不自动部署"
+            exit 1
+          fi
+          git push --force origin "$BRANCH"
+          NUM=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty')
+          BODY=$(printf '上游 main 已前进到 `%s`。\n\n本 PR 由定时检查自动创建/更新，仅作提醒：请 review 后合并，再用本地 `wrangler deploy` 手工部署。本工作流不部署、不需要任何自定义 secret。\n' "$UP")
+          if [ -n "$NUM" ]; then
+            gh pr comment "$NUM" --body "$BODY"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "chore: 同步上游 main（自动提醒）" --body "$BODY"
+          fi
