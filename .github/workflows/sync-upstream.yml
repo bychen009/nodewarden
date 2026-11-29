@@ -1,0 +1,51 @@
+name: 同步上游 main
+
+# fork 只负责跟进上游 main；部署交给 Cloudflare Workers Builds
+# （在 CF 后台 Settings > Builds 连接本仓库后，push 到 main 会自动部署）。
+# 用内置 GITHUB_TOKEN，不需要任何自定义 secret。
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: 同步上游 main
+        env:
+          UPSTREAM: shuaiplus/nodewarden
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" main
+          UP=$(git rev-parse FETCH_HEAD)
+          LOCAL=$(git rev-parse HEAD)
+          echo "本地 main : $LOCAL"
+          echo "上游 main : $UP"
+          if git merge-base --is-ancestor "$UP" "$LOCAL"; then
+            echo "本地已包含上游全部提交，无需同步"
+            exit 0
+          fi
+          git checkout main
+          if ! git merge --no-ff --no-edit -m "[skip ci] chore: sync upstream main ($UP)" FETCH_HEAD; then
+            git merge --abort 2>/dev/null || true
+            echo "::error::与上游合并冲突，请人工处理；本工作流不部署"
+            exit 1
+          fi
+          git push origin main
+          echo "已同步到上游 $UP"
