@@ -64,7 +64,7 @@ jobs:
           NUM=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty')
           BODY=$(printf '上游 main 已前进到 `%s`。\n\n本 PR 由定时检查自动创建/更新，仅作提醒：请 review 后合并，再用本地 `wrangler deploy` 手工部署。本工作流不部署、不需要任何自定义 secret。\n' "$UP")
           if [ -n "$NUM" ]; then
-            gh pr comment "$NUM" --body "$BODY"
+            gh pr edit "$NUM" --body "$BODY"  # 更新原 PR 描述，避免每 6 小时刷评论
           else
             gh pr create --base main --head "$BRANCH" \
               --title "chore: 同步上游 main（自动提醒）" --body "$BODY"
