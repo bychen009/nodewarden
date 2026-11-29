@@ -29,8 +29,7 @@ jobs:
         id: check
         run: |
           set -euo pipefail
-          UPSTREAM="${{ github.event.repository.parent.full_name }}"
-          [ -n "$UPSTREAM" ] || { echo "::error::不是 fork，找不到 parent"; exit 1; }
+          UPSTREAM="shuaiplus/nodewarden"
           git fetch --no-tags https://github.com/"$UPSTREAM".git main
           UP=$(git rev-parse FETCH_HEAD)
           LOCAL=$(git rev-parse HEAD)
